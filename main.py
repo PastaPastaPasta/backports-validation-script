@@ -336,6 +336,9 @@ def main():
     print("Commit hash:", commit)
 
     own_merges = set(repo.git.log(log_ref, '--first-parent', '--merges', '--format=%H').split())
+    # Release branches merged back into develop carry Dash's own merges off the first-parent line.
+    # Dash stopped merging Bitcoin's history in 2016, so later merges are all its own.
+    own_merges |= set(repo.git.log(log_ref, '--merges', '--since=2017-01-01', '--format=%H').split())
     log = dash_log(repo.git.log(log_ref, '--format=%H %s'), own_merges)
 
     print(len(log))

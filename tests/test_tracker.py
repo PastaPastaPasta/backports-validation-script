@@ -34,11 +34,12 @@ def run_update(rows, objs, error=None):
 
 
 class TrackerTests(unittest.TestCase):
-    def run_mode(self, flags, merged=True, version='v33', status='', subject=None, own_merges=''):
+    def run_mode(self, flags, merged=True, version='v33', status='', subject=None, first_parent='', back_merged=''):
         spreadsheet = MagicMock()
         repo = MagicMock()
         subject = subject or ('Backport bitcoin#123: example' if merged else 'Other change')
-        repo.git.log.side_effect = lambda *a: own_merges if '--first-parent' in a else 'abc ' + subject
+        merges = {'--first-parent': first_parent, '--since=2017-01-01': back_merged}
+        repo.git.log.side_effect = lambda *a: next((v for k, v in merges.items() if k in a), 'abc ' + subject)
         worksheet = spreadsheet.worksheet.return_value
         worksheet.get_values.return_value = [HEADER, [status] + STAGED_ROW[1:]]
         with tempfile.TemporaryDirectory() as directory:
@@ -68,6 +69,7 @@ class TrackerTests(unittest.TestCase):
         repo.remotes.upstream.fetch.assert_called_once_with('+refs/heads/develop:refs/remotes/upstream/develop')
         self.assertEqual(repo.git.log.call_args_list,
                          [call('upstream/develop', '--first-parent', '--merges', '--format=%H'),
+                          call('upstream/develop', '--merges', '--since=2017-01-01', '--format=%H'),
                           call('upstream/develop', '--format=%H %s')])
         if merged and not status and '--check-only' not in flags:
             spreadsheet.worksheet.assert_called_once_with(files[0][0].replace('.csv', ''))
@@ -145,9 +147,12 @@ class TrackerTests(unittest.TestCase):
                 self.assertIn(f"Leaving 'v33' row 2 as '{status}'", out)
 
     def test_dash_own_merge_number_is_not_a_bitcoin_pr(self):
-        worksheet = self.run_mode(['--update-sheet-only'], subject='Merge #123: chore: translations', merged=False,
-                                  own_merges='abc\n')
-        worksheet.batch_update.assert_not_called()
+        # Directly on develop, or brought in by merging a release branch back.
+        for merges in [{'first_parent': 'abc\n'}, {'back_merged': 'abc\n'}]:
+            with self.subTest(**merges):
+                worksheet = self.run_mode(['--update-sheet-only'], subject='Merge #123: chore: release',
+                                          merged=False, **merges)
+                worksheet.batch_update.assert_not_called()
 
     def test_sheet_only_no_mismatch(self):
         worksheet = self.run_mode(['--update-sheet-only'], merged=False)
@@ -185,6 +190,11 @@ class MatchTests(unittest.TestCase):
         for subject in ['bitcoin #714', 'bitcoin#714:', 'merge: #714', 'backport 714,', 'Bitcoin 714']:
             with self.subTest(subject=subject):
                 self.assertTrue(self.found('Merge #714: x', ['c1 ' + subject]))
+
+    def test_gui_number(self):
+        row = 'Merge bitcoin-core/gui#16: x'
+        self.assertTrue(self.found(row, ['c1 Merge bitcoin-core/gui#16: x']))
+        self.assertFalse(self.found(row, ['c1 Merge bitcoin-core/gui#162: y']))
 
     def test_partial_backport_does_not_count(self):
         self.assertFalse(self.found('Merge #714: x', ['c1 partial bitcoin#714']))
