@@ -119,21 +119,18 @@ class backport_object:
         return ret
 
 
-# Dash merges its own PRs on develop's first-parent line as "Merge #N: title". That N is a
-# Dash PR number, so a Bitcoin row with the same number must not match it.
+# Dash merges its own PRs as "Merge #N: title", and release fixes cherry-picked from them keep that
+# subject. That N is a Dash PR number, so a Bitcoin row with the same number must not match it.
 DASH_MERGE_PREFIX = re.compile(r'^merge:? #\d+:\s*')
+# "Merge #<bitcoin N>: title (#<dash N>)" names Dash's number at the end; keep the Bitcoin one.
+TRAILING_PR = re.compile(r'\(#\d+\)$')
 
 
 def dash_log(subjects, own_merges):
     """Lower-cased subjects from `git log --format='%H %s'`, minus Dash's own merge prefix."""
-    log = []
-    for line in subjects.splitlines():
-        sha, _, subject = line.partition(' ')
-        subject = subject.lower()
-        if sha in own_merges:
-            subject = DASH_MERGE_PREFIX.sub('', subject, count=1)
-        log.append(subject)
-    return log
+    commits = [(sha, subject.lower()) for sha, _, subject in (line.partition(' ') for line in subjects.splitlines())]
+    own = {subject for sha, subject in commits if sha in own_merges and not TRAILING_PR.search(subject)}
+    return [DASH_MERGE_PREFIX.sub('', subject, count=1) if subject in own else subject for _, subject in commits]
 
 
 def search_for_merge_number(log_i, backport_object, ignore_partial=True):

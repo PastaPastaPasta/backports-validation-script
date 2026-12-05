@@ -173,8 +173,13 @@ class MatchTests(unittest.TestCase):
         # bitcoin#7142 vs Dash's own "Merge #7142", which once marked a DNM row as merged.
         row = 'Merge #7142: Travis: Test build against system libs (& Qt4)'
         self.assertFalse(self.found(row, ['d1 Merge #7142: chore: translations 202602 follow-up'], ['d1']))
-        # The same subject off the first-parent line is a cherry-picked Bitcoin merge.
+        # A release fix cherry-picked from a Dash merge keeps its subject, and its number.
+        self.assertFalse(self.found(row, ['d1 Merge #7142: chore: translations', 'c1 Merge #7142: chore: translations'],
+                                    ['d1']))
+        # The same subject on a commit that is not a Dash merge is a cherry-picked Bitcoin merge.
         self.assertTrue(self.found(row, ['b1 Merge #7142: Travis: Test build against system libs'], []))
+        # Here the Dash number is the trailing one.
+        self.assertTrue(self.found(row, ['d1 Merge #7142: Travis: Test build (#3161)'], ['d1']))
         for subject in ['d1 Merge #7142: backport: bitcoin#7142', 'd1 Merge #6584: backport: Merge #7142: travis',
                         'd1 Merge #7142 without the colon of a Dash merge']:
             with self.subTest(subject=subject):
