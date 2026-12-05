@@ -34,18 +34,20 @@ def run_update(rows, objs, error=None):
 
 
 class TrackerTests(unittest.TestCase):
-    def run_mode(self, flags, merged=True, version='v33'):
+    def run_mode(self, flags, merged=True, version='v33', status='', subject=None, first_parent='', back_merged=''):
         spreadsheet = MagicMock()
         repo = MagicMock()
-        repo.git.log.return_value = 'abc Backport bitcoin#123: example' if merged else 'abc Other change'
+        subject = subject or ('Backport bitcoin#123: example' if merged else 'Other change')
+        merges = {'--first-parent': first_parent, '--since=2017-01-01': back_merged}
+        repo.git.log.side_effect = lambda *a: next((v for k, v in merges.items() if k in a), 'abc ' + subject)
         worksheet = spreadsheet.worksheet.return_value
-        worksheet.get_values.return_value = [HEADER, STAGED_ROW]
+        worksheet.get_values.return_value = [HEADER, [status] + STAGED_ROW[1:]]
         with tempfile.TemporaryDirectory() as directory:
             files = [(str(Path(directory) / (version + '.csv')), '260703346')]
             with open(files[0][0], 'w') as f:
                 csv.writer(f).writerows([
                     ['Status', 'Staged', 'Commit Hash', 'Message', 'Notes'],
-                    ['', 'Staged', '1234567890', 'Merge bitcoin/bitcoin#123: example', 'keep me'],
+                    [status, 'Staged', '1234567890', 'Merge bitcoin/bitcoin#123: example', 'keep me'],
                 ])
             with patch.object(main, 'FILES', files), \
                  patch.object(main, 'download_sheet_as_csv'), \
@@ -65,8 +67,11 @@ class TrackerTests(unittest.TestCase):
         repo.git.reset.assert_not_called()
         repo.remotes.origin.pull.assert_not_called()
         repo.remotes.upstream.fetch.assert_called_once_with('+refs/heads/develop:refs/remotes/upstream/develop')
-        repo.git.log.assert_called_once_with('upstream/develop', '--oneline')
-        if merged and '--check-only' not in flags:
+        self.assertEqual(repo.git.log.call_args_list,
+                         [call('upstream/develop', '--first-parent', '--merges', '--format=%H'),
+                          call('upstream/develop', '--merges', '--since=2017-01-01', '--format=%H'),
+                          call('upstream/develop', '--format=%H %s')])
+        if merged and not status and '--check-only' not in flags:
             spreadsheet.worksheet.assert_called_once_with(files[0][0].replace('.csv', ''))
         return worksheet
 
@@ -130,9 +135,74 @@ class TrackerTests(unittest.TestCase):
         worksheet = self.run_mode(['--check-only', '--update-sheet-only'])
         worksheet.batch_update.assert_not_called()
 
+    def test_dnm_row_found_merged_is_never_overwritten(self):
+        worksheet = self.run_mode(['--update-sheet-only'], status='DNM (Did Not Merge)')
+        worksheet.batch_update.assert_not_called()
+
+    def test_status_set_after_export_is_never_overwritten(self):
+        for status in ['DNM (Did Not Merge)', 'DNM - superseded', 'Done (Merged to dashpay)']:
+            with self.subTest(status=status):
+                worksheet, out = run_update([HEADER, [status] + STAGED_ROW[1:]], [example()])
+                worksheet.batch_update.assert_not_called()
+                self.assertIn(f"Leaving 'v33' row 2 as '{status}'", out)
+
+    def test_dash_own_merge_number_is_not_a_bitcoin_pr(self):
+        # Directly on develop, or brought in by merging a release branch back.
+        for merges in [{'first_parent': 'abc\n'}, {'back_merged': 'abc\n'}]:
+            with self.subTest(**merges):
+                worksheet = self.run_mode(['--update-sheet-only'], subject='Merge #123: chore: release',
+                                          merged=False, **merges)
+                worksheet.batch_update.assert_not_called()
+
     def test_sheet_only_no_mismatch(self):
         worksheet = self.run_mode(['--update-sheet-only'], merged=False)
         worksheet.batch_update.assert_not_called()
+
+
+def bitcoin_row(message):
+    return main.backport_object(main.StatusDone.NONE, main.StatusStaged.NONE, '1234567890',
+                                message, '', False, '0.16.csv', False)
+
+
+class MatchTests(unittest.TestCase):
+    def found(self, message, subjects, own_merges=()):
+        log = main.dash_log('\n'.join(subjects), set(own_merges))
+        return main.search_for_merge_number(log, bitcoin_row(message))
+
+    def test_dash_merge_number_collision(self):
+        # bitcoin#7142 vs Dash's own "Merge #7142", which once marked a DNM row as merged.
+        row = 'Merge #7142: Travis: Test build against system libs (& Qt4)'
+        self.assertFalse(self.found(row, ['d1 Merge #7142: chore: translations 202602 follow-up'], ['d1']))
+        # A release fix cherry-picked from a Dash merge keeps its subject, and its number.
+        self.assertFalse(self.found(row, ['d1 Merge #7142: chore: translations', 'c1 Merge #7142: chore: translations'],
+                                    ['d1']))
+        # The same subject on a commit that is not a Dash merge is a cherry-picked Bitcoin merge.
+        self.assertTrue(self.found(row, ['b1 Merge #7142: Travis: Test build against system libs'], []))
+        # Here the Dash number is the trailing one.
+        self.assertTrue(self.found(row, ['d1 Merge #7142: Travis: Test build (#3161)'], ['d1']))
+        for subject in ['d1 Merge #7142: backport: bitcoin#7142', 'd1 Merge #6584: backport: Merge #7142: travis',
+                        'd1 Merge #7142 without the colon of a Dash merge']:
+            with self.subTest(subject=subject):
+                self.assertTrue(self.found(row, [subject], ['d1']))
+
+    def test_number_must_not_be_a_prefix(self):
+        for row, subject in [('Merge #714: x', 'Merge #7142: y'),
+                             ('Merge #162: x', 'Merge bitcoin#16286: y'),
+                             ('Merge #79: x', 'Backport 7940: y'),
+                             ('Merge #22: x', 'Merge bitcoin/bitcoin#22098: y')]:
+            with self.subTest(row=row, subject=subject):
+                self.assertFalse(self.found(row, ['c1 ' + subject]))
+        for subject in ['bitcoin #714', 'bitcoin#714:', 'merge: #714', 'backport 714,', 'Bitcoin 714']:
+            with self.subTest(subject=subject):
+                self.assertTrue(self.found('Merge #714: x', ['c1 ' + subject]))
+
+    def test_gui_number(self):
+        row = 'Merge bitcoin-core/gui#16: x'
+        self.assertTrue(self.found(row, ['c1 Merge bitcoin-core/gui#16: x']))
+        self.assertFalse(self.found(row, ['c1 Merge bitcoin-core/gui#162: y']))
+
+    def test_partial_backport_does_not_count(self):
+        self.assertFalse(self.found('Merge #714: x', ['c1 partial bitcoin#714']))
 
 
 class PopulationTests(unittest.TestCase):
