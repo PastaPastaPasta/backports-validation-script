@@ -2,6 +2,7 @@
 
 import csv
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -118,24 +119,35 @@ class backport_object:
         return ret
 
 
+# Dash merges its own PRs on develop's first-parent line as "Merge #N: title". That N is a
+# Dash PR number, so a Bitcoin row with the same number must not match it.
+DASH_MERGE_PREFIX = re.compile(r'^merge:? #\d+:?\s*')
+
+
+def dash_log(subjects, own_merges):
+    """Lower-cased subjects from `git log --format='%H %s'`, minus Dash's own merge prefix."""
+    log = []
+    for line in subjects.splitlines():
+        sha, _, subject = line.partition(' ')
+        subject = subject.lower()
+        if sha in own_merges:
+            subject = DASH_MERGE_PREFIX.sub('', subject, count=1)
+        log.append(subject)
+    return log
+
+
 def search_for_merge_number(log_i, backport_object, ignore_partial=True):
     number = backport_object.get_number()
-    is_gui = "bitcoin-core/gui" in backport_object.message
+    if "bitcoin-core/gui" in backport_object.message:
+        pattern = re.compile(f"gui#{re.escape(number)}:")
+    else:
+        # The trailing guard keeps "#714" from matching "#7142".
+        pattern = re.compile(f"(?:bitcoin ?#|bitcoin |backport #?|merge:? #){re.escape(number)}(?!\\d)")
     for item in log_i:
-        item = item.lower()
-
-        if not is_gui:
-            if ("bitcoin #" + number) in item or ("bitcoin#" + number) in item or ("merge #" + number) in item or \
-                    ("backport " + number) in item or ("backport #" + number) in item \
-                    or ("merge: #" + number) in item or ("bitcoin " + number) in item:
-                if ignore_partial and "partial" in item:
-                    continue
-                return True
-        else:
-            if f"gui#{number}:" in item:
-                if ignore_partial and "partial" in item:
-                    continue
-                return True
+        if number in item and pattern.search(item):
+            if ignore_partial and "partial" in item:
+                continue
+            return True
 
     return False
 
@@ -206,6 +218,10 @@ def update_merged_rows(spreadsheet, sheet_name, objs):
                 print(f"Skipping '{sheet_name}' {obj.commit_hash}: found in {len(rows)} rows")
                 continue
             row = rows[0]
+            # A person's status (DNM above all) is a decision, never something to overwrite.
+            if values[row - 1][0]:
+                print(f"Leaving '{sheet_name}' row {row} as '{values[row - 1][0]}': {obj.message}")
+                continue
             updates.append({'range': f'A{row}', 'values': [["Done (Merged to dashpay)"]]})
             # Only touch B/G when set: some tabs protect them, and clearing an empty cell is a no-op.
             if values[row - 1][1]:
@@ -240,7 +256,6 @@ def main():
     creds = ServiceAccountCredentials.from_json_keyfile_name('.secrets/service_account.json', scope)
     gs_client = gspread.authorize(creds)
     spreadsheet = gs_client.open_by_key(DOCUMENT_ID)
-    log = []
     if not os.path.isdir("dashpaydash"):
         print("Cloning dashpay/dash repo")
         try:
@@ -320,11 +335,8 @@ def main():
 
     print("Commit hash:", commit)
 
-    log_temp = repo.git.log(log_ref, "--oneline").split("\n")
-
-    # This will filter off the commit id, and everything after first semicolon
-    for v in log_temp:
-        log.append(v.split(" ", 1)[1].lower())
+    own_merges = set(repo.git.log(log_ref, '--first-parent', '--merges', '--format=%H').split())
+    log = dash_log(repo.git.log(log_ref, '--format=%H %s'), own_merges)
 
     print(len(log))
 
@@ -349,8 +361,9 @@ def main():
     # hundreds of rows costs one read and one write per tab instead of tripping API quotas.
     merged_by_sheet = {}
     for obj, passed in zip(backport_objects, results):
-        # A failed check on a row not marked done means its merge was found in the log.
-        if not passed and obj.status_done is not StatusDone.DONE:
+        # A failed check on a row with no status means its merge was found in the log.
+        # A DNM row found in the log is reported above but left as the person set it.
+        if not passed and obj.status_done is StatusDone.NONE:
             merged_by_sheet.setdefault(obj.version.replace('.csv', ''), []).append(obj)
     for sheet_name, objs in merged_by_sheet.items():
         update_merged_rows(spreadsheet, sheet_name, objs)
