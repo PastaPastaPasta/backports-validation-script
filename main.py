@@ -215,10 +215,6 @@ def update_merged_rows(spreadsheet, sheet_name, objs):
                 print(f"Skipping '{sheet_name}' {obj.commit_hash}: found in {len(rows)} rows")
                 continue
             row = rows[0]
-            # A person's status (DNM above all) is a decision, never something to overwrite.
-            if values[row - 1][0]:
-                print(f"Leaving '{sheet_name}' row {row} as '{values[row - 1][0]}': {obj.message}")
-                continue
             updates.append({'range': f'A{row}', 'values': [["Done (Merged to dashpay)"]]})
             # Only touch B/G when set: some tabs protect them, and clearing an empty cell is a no-op.
             if values[row - 1][1]:
@@ -361,9 +357,8 @@ def main():
     # hundreds of rows costs one read and one write per tab instead of tripping API quotas.
     merged_by_sheet = {}
     for obj, passed in zip(backport_objects, results):
-        # A failed check on a row with no status means its merge was found in the log.
-        # A DNM row found in the log is reported above but left as the person set it.
-        if not passed and obj.status_done is StatusDone.NONE:
+        # A failed check on a row not marked done means its merge was found in the log.
+        if not passed and obj.status_done is not StatusDone.DONE:
             merged_by_sheet.setdefault(obj.version.replace('.csv', ''), []).append(obj)
     for sheet_name, objs in merged_by_sheet.items():
         update_merged_rows(spreadsheet, sheet_name, objs)

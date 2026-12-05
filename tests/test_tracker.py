@@ -71,7 +71,7 @@ class TrackerTests(unittest.TestCase):
                          [call('upstream/develop', '--first-parent', '--merges', '--format=%H'),
                           call('upstream/develop', '--merges', '--since=2017-01-01', '--format=%H'),
                           call('upstream/develop', '--format=%H %s')])
-        if merged and not status and '--check-only' not in flags:
+        if merged and '--check-only' not in flags:
             spreadsheet.worksheet.assert_called_once_with(files[0][0].replace('.csv', ''))
         return worksheet
 
@@ -135,16 +135,14 @@ class TrackerTests(unittest.TestCase):
         worksheet = self.run_mode(['--check-only', '--update-sheet-only'])
         worksheet.batch_update.assert_not_called()
 
-    def test_dnm_row_found_merged_is_never_overwritten(self):
+    def test_dnm_row_found_merged_is_marked_merged(self):
+        # The sheet's owner wants the log to win over a person's DNM.
         worksheet = self.run_mode(['--update-sheet-only'], status='DNM (Did Not Merge)')
-        worksheet.batch_update.assert_not_called()
+        worksheet.batch_update.assert_any_call(MERGED_ROW_2[:2])
 
-    def test_status_set_after_export_is_never_overwritten(self):
-        for status in ['DNM (Did Not Merge)', 'DNM - superseded', 'Done (Merged to dashpay)']:
-            with self.subTest(status=status):
-                worksheet, out = run_update([HEADER, [status] + STAGED_ROW[1:]], [example()])
-                worksheet.batch_update.assert_not_called()
-                self.assertIn(f"Leaving 'v33' row 2 as '{status}'", out)
+    def test_status_set_after_export_is_overwritten(self):
+        worksheet, _ = run_update([HEADER, ['DNM - superseded'] + STAGED_ROW[1:]], [example()])
+        worksheet.batch_update.assert_any_call(MERGED_ROW_2[:2])
 
     def test_dash_own_merge_number_is_not_a_bitcoin_pr(self):
         # Directly on develop, or brought in by merging a release branch back.
