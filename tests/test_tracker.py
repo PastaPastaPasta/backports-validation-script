@@ -140,6 +140,10 @@ class TrackerTests(unittest.TestCase):
         worksheet = self.run_mode(['--update-sheet-only'], status='DNM (Did Not Merge)')
         worksheet.batch_update.assert_any_call(MERGED_ROW_2[:2])
 
+    def test_status_set_after_export_is_overwritten(self):
+        worksheet, _ = run_update([HEADER, ['DNM - superseded'] + STAGED_ROW[1:]], [example()])
+        worksheet.batch_update.assert_any_call(MERGED_ROW_2[:2])
+
     def test_dash_own_merge_number_is_not_a_bitcoin_pr(self):
         # Directly on develop, or brought in by merging a release branch back.
         for merges in [{'first_parent': 'abc\n'}, {'back_merged': 'abc\n'}]:
