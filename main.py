@@ -121,7 +121,7 @@ class backport_object:
 
 # Dash merges its own PRs on develop's first-parent line as "Merge #N: title". That N is a
 # Dash PR number, so a Bitcoin row with the same number must not match it.
-DASH_MERGE_PREFIX = re.compile(r'^merge:? #\d+:?\s*')
+DASH_MERGE_PREFIX = re.compile(r'^merge:? #\d+:\s*')
 
 
 def dash_log(subjects, own_merges):

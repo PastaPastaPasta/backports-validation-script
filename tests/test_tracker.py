@@ -170,7 +170,8 @@ class MatchTests(unittest.TestCase):
         self.assertFalse(self.found(row, ['d1 Merge #7142: chore: translations 202602 follow-up'], ['d1']))
         # The same subject off the first-parent line is a cherry-picked Bitcoin merge.
         self.assertTrue(self.found(row, ['b1 Merge #7142: Travis: Test build against system libs'], []))
-        for subject in ['d1 Merge #7142: backport: bitcoin#7142', 'd1 Merge #6584: backport: Merge #7142: travis']:
+        for subject in ['d1 Merge #7142: backport: bitcoin#7142', 'd1 Merge #6584: backport: Merge #7142: travis',
+                        'd1 Merge #7142 without the colon of a Dash merge']:
             with self.subTest(subject=subject):
                 self.assertTrue(self.found(row, [subject], ['d1']))
 
