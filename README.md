@@ -53,12 +53,13 @@ any cherry-picking or PR creation. Rows are written in one batch per tab. Writes
 protected Status cells fail for that tab only; the service account needs edit access
 to column A of every tracked tab.
 
-Each run that finishes writes its time (UTC) below the totals on the Stats tab. The
-service account must be an editor of that tab's protection.
+Each run that finishes writes its time (UTC) below the totals on the Stats tab. It covers
+the status update, not the row sync below. The service account must be an editor of that tab's protection.
 
 `--check-only` reports mismatches and never writes; it wins if both flags are given.
 
-To add a version, add its tab name and gid to `FILES` in `main.py`.
+To add a version, add its tab name and gid to `FILES` in `main.py` and its range to
+`VERSION_RANGES` in `sync_version_tabs.py`, where `upstream_merges` names the unreleased version.
 
 ### Auditing a tab's rows against upstream
 
