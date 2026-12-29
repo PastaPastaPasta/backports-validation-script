@@ -57,11 +57,13 @@ class TrackerTests(unittest.TestCase):
                  patch.object(main.os.path, 'isdir', return_value=True), \
                  patch.object(main, 'Github') as github, \
                  patch.object(main, 'Pool') as pool, \
+                 patch.object(main, 'stamp_last_updated') as stamp, \
                  patch('sys.argv', ['main.py'] + flags), redirect_stdout(io.StringIO()):
                 authorize.return_value.open_by_key.return_value = spreadsheet
                 pool.return_value.__enter__.return_value.map.side_effect = lambda fn, xs: list(map(fn, xs))
                 main.main()
                 github.assert_not_called()
+                self.assertEqual(stamp.call_count, 0 if '--check-only' in flags else 1)
         repo.git.checkout.assert_not_called()
         repo.git.cherry_pick.assert_not_called()
         repo.git.reset.assert_not_called()
@@ -203,6 +205,37 @@ class MatchTests(unittest.TestCase):
         self.assertFalse(self.found('Merge #714: x', ['c1 partial bitcoin#714']))
 
 
+class LastUpdatedTests(unittest.TestCase):
+    def stamp(self, column, row_count):
+        spreadsheet = MagicMock()
+        stats = spreadsheet.worksheet.return_value
+        stats.col_values.return_value = column
+        stats.row_count = row_count
+        main.stamp_last_updated(spreadsheet)
+        spreadsheet.worksheet.assert_called_once_with('Stats')
+        (cell, text), _ = stats.update_acell.call_args
+        self.assertRegex(text, r'^Last automated update: \d{4}-\d\d-\d\d \d\d:\d\d UTC$')
+        return stats, cell
+
+    def test_first_stamp_goes_below_totals(self):
+        stats, cell = self.stamp(['Version', 'v33', 'Totals'], 3)
+        self.assertEqual(cell, 'A5')
+        stats.resize.assert_called_once_with(rows=5)
+
+    def test_existing_stamp_is_reused_after_rows_move(self):
+        stats, cell = self.stamp(['Version', 'v33', 'v34', 'Totals', '', 'Last automated update: old'], 6)
+        self.assertEqual(cell, 'A6')
+        stats.resize.assert_not_called()
+
+    def test_failure_does_not_stop_the_run(self):
+        spreadsheet = MagicMock()
+        spreadsheet.worksheet.return_value.col_values.side_effect = ValueError('protected')
+        out = io.StringIO()
+        with redirect_stdout(out):
+            main.stamp_last_updated(spreadsheet)
+        self.assertIn('protected', out.getvalue())
+
+
 class PopulationTests(unittest.TestCase):
     header = ['Status', 'Staged', 'Commit Hash', 'Message']
     commits = [('a' * 40, 'Merge bitcoin/bitcoin#123: example'),
@@ -227,10 +260,10 @@ class PopulationTests(unittest.TestCase):
         for subject in ['Update leveldb subtree', "Merge commit 'abc' into subtree"]:
             self.assertFalse(sync.PR_MERGE.match(subject))
 
-    def test_upcoming_range_uses_pinned_master_only_without_tag(self):
-        for tag_exists, expected in [(0, 'v33.0'), (1, 'master')]:
-            with self.subTest(tag_exists=tag_exists), \
-                 patch.object(sync.subprocess, 'run', return_value=MagicMock(returncode=tag_exists)), \
+    def test_upcoming_range_prefers_tag_then_release_branch_then_master(self):
+        for codes, expected in [([0], 'v33.0'), ([1, 0], '33.x'), ([1, 1], 'master')]:
+            with self.subTest(expected=expected), \
+                 patch.object(sync.subprocess, 'run', side_effect=[MagicMock(returncode=c) for c in codes]), \
                  patch.object(sync, 'git_output', side_effect=['a' * 40, 'b' * 40, '']) as output:
                 result = sync.upstream_merges('repo', 'v32.0', 'v33.0')
                 self.assertEqual(result[2], expected)

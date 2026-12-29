@@ -53,6 +53,9 @@ any cherry-picking or PR creation. Rows are written in one batch per tab. Writes
 protected Status cells fail for that tab only; the service account needs edit access
 to column A of every tracked tab.
 
+Each run that finishes writes its time (UTC) below the totals on the Stats tab. The
+service account must be an editor of that tab's protection.
+
 `--check-only` reports mismatches and never writes; it wins if both flags are given.
 
 To add a version, add its tab name and gid to `FILES` in `main.py`.
@@ -60,12 +63,16 @@ To add a version, add its tab name and gid to `FILES` in `main.py`.
 ### Auditing a tab's rows against upstream
 
 `sync_version_tabs.py` compares the tabs in `VERSION_RANGES` with the upstream PR
-merges in each release range (`v32.0..master` until `v33.0` is tagged). It is
-audit-only unless `--apply` is given, which appends missing rows with blank status
-and never edits or deletes existing ones. Point it at a separate, current Bitcoin
-Core clone:
+merges in each release range. Until `v33.0` is tagged, v33 ends at the `33.x` branch,
+or at `master` if that branch does not exist yet. It is audit-only unless `--apply` is
+given, which appends missing rows with blank status and never edits or deletes existing
+ones; this needs the service account to be an editor of the tab's protection.
+
+GitHub Actions runs it with `--apply` every 12 hours. To run it by hand, use a separate,
+current Bitcoin Core clone:
 
 ```sh
+git clone --bare --filter=tree:0 https://github.com/bitcoin/bitcoin /path/to/bitcoin
 python3 sync_version_tabs.py --bitcoin-repo /path/to/bitcoin [--apply]
 ```
 

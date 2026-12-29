@@ -6,6 +6,7 @@ on:
   schedule:
     # Run cron every 60 minutes
     - cron:  '0 */12 * * *'
+concurrency: ${{ github.workflow }}-${{ github.ref }}
 jobs:
   Test:
     runs-on: ubuntu-latest
@@ -29,6 +30,11 @@ jobs:
       if: github.event_name != 'pull_request'
       run: |
         python main.py --update-sheet-only
+    - name: Add rows for new upstream merges
+      if: github.event_name != 'pull_request'
+      run: |
+        git clone --quiet --bare --filter=tree:0 https://github.com/bitcoin/bitcoin "$RUNNER_TEMP/bitcoin.git"
+        python sync_version_tabs.py --bitcoin-repo "$RUNNER_TEMP/bitcoin.git" --apply
     - name: Report Status
       if: always()
       uses: ravsamhq/notify-slack-action@master

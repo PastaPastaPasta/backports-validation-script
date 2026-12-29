@@ -13,7 +13,7 @@ from pprint import pprint
 import requests
 import git
 from multiprocessing import Pool
-from datetime import date
+from datetime import date, datetime, timezone
 
 import argparse
 import json
@@ -237,6 +237,24 @@ def update_merged_rows(spreadsheet, sheet_name, objs):
         print(f"Failed to update sheet '{sheet_name}': {e}")
 
 
+LAST_UPDATED_LABEL = "Last automated update: "
+
+
+def stamp_last_updated(spreadsheet):
+    """Show on the Stats tab when a run last finished, two rows below the totals."""
+    try:
+        stats = spreadsheet.worksheet('Stats')
+        column = stats.col_values(1)
+        row = next((i for i, value in enumerate(column, start=1) if value.startswith(LAST_UPDATED_LABEL)),
+                   len(column) + 2)
+        if stats.row_count < row:
+            stats.resize(rows=row)
+        now = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+        stats.update_acell(f'A{row}', LAST_UPDATED_LABEL + now)
+    except Exception as e:
+        print(f"Failed to update the last updated time: {e}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Backports validation script")
     parser.add_argument('--count', type=int, default=0, help='Number of PRs to backport')
@@ -362,6 +380,7 @@ def main():
             merged_by_sheet.setdefault(obj.version.replace('.csv', ''), []).append(obj)
     for sheet_name, objs in merged_by_sheet.items():
         update_merged_rows(spreadsheet, sheet_name, objs)
+    stamp_last_updated(spreadsheet)
 
     if args.update_sheet_only:
         print("Update-sheet-only mode; skipping backporting and PR creation.")
