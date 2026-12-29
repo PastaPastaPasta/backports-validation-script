@@ -26,16 +26,18 @@ def git_output(repo, *args):
 
 
 def upstream_merges(repo, start, end):
-    """Pin endpoints once, including master when v33 has not been released."""
+    """Pin endpoints once; before v33.0 is tagged, use its release branch, or master until that is cut."""
     if end == 'v33.0':
-        exists = subprocess.run(
-            ['git', '-C', repo, 'show-ref', '--verify', '--quiet', 'refs/tags/v33.0'],
-            check=False,
-        ).returncode
-        if exists not in (0, 1):
-            raise ValueError('Cannot check for v33.0 in the upstream repository')
-        if exists == 1:
-            end = 'master'
+        for ref, name in [('refs/tags/v33.0', 'v33.0'), ('refs/heads/33.x', '33.x'), (None, 'master')]:
+            exists = 0 if ref is None else subprocess.run(
+                ['git', '-C', repo, 'show-ref', '--verify', '--quiet', ref],
+                check=False,
+            ).returncode
+            if exists not in (0, 1):
+                raise ValueError(f'Cannot check for {name} in the upstream repository')
+            if exists == 0:
+                end = name
+                break
     start_sha = git_output(repo, 'rev-parse', '--verify', f'{start}^{{commit}}')
     end_sha = git_output(repo, 'rev-parse', '--verify', f'{end}^{{commit}}')
     output = git_output(repo, 'log', '--reverse', '--merges', '--format=%H%x09%s',
@@ -73,7 +75,7 @@ def sync_tabs(spreadsheet, repo, apply=False):
         worksheet = spreadsheet.worksheet(title)
         rows = worksheet.get_all_values()
         additions = missing_rows(rows, commits)
-        provisional = ' (provisional)' if resolved_end == 'master' else ''
+        provisional = ' (provisional)' if resolved_end in ('33.x', 'master') else ''
         print(f'{title}: {start}..{resolved_end}{provisional}; '
               f'{start_sha}..{end_sha}; {len(commits)} PR merges; '
               f'{len(additions)} missing')
